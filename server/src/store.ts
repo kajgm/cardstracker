@@ -184,7 +184,8 @@ function settle(db: Db, id: string): GameDto {
     const place = new Map(view.standings.map((s) => [s.side, s.place]));
     const ins = db.prepare('INSERT INTO results (game_id, player_id, total, place) VALUES (?, ?, ?, ?)');
     for (const p of dto.players) ins.run(id, p.id, view.totals[p.side], place.get(p.side)!);
-    if (dto.status !== 'finished') {
+    // Only an active game finishes here: a hidden one stays hidden until the owner says otherwise.
+    if (dto.status === 'active') {
       db.prepare(`UPDATE games SET status = 'finished', finished_at = datetime('now') WHERE id = ?`).run(id);
     }
   } else if (dto.status === 'finished') {

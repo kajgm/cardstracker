@@ -183,9 +183,13 @@ function contextFor<Cfg, Entry>(
     seats: game.seats,
     round: n,
     dealer: (game.firstDealer + n) % game.seats,
-    history: history.filter((h) => h.n < n),
+    // Callers pass only rounds before n; copying here made replay quadratic in rounds.
+    history,
   };
 }
+
+/** Hearts and Skyjo can go on forever on scores at or under zero; no real game gets near this. */
+export const MAX_ROUNDS = 200;
 
 export interface SaveRequest {
   n: number;
@@ -226,6 +230,7 @@ export function checkSave<Cfg, Entry>(
     }
   } else {
     if (view.over) return fail('This game is over');
+    if (save.n >= MAX_ROUNDS) return fail(`A game stops at ${MAX_ROUNDS} rounds`);
     if (!view.next || save.n !== view.next.n) return fail(`The next round is ${(view.next?.n ?? 0) + 1}`);
     if (phaseIdx !== 0) return fail(`Start round ${save.n + 1} with "${rules.phases[0].label}"`);
   }

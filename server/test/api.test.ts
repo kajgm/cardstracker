@@ -184,6 +184,34 @@ describe('api', () => {
     expect((await call<unknown[]>('GET', '/api/stats/hearts')).body).toHaveLength(0);
   });
 
+  it('keeps a hidden game hidden when anyone saves a round of it', async () => {
+    const playerIds = (await seatFour()).slice(0, 3);
+    const { body: game } = await call<GameDto>('POST', '/api/games', { type: 'hearts', playerIds, config: { target: 25 } });
+    const round = { phase: 'result', entry: { queen: 0, hearts: [12, 1, 0] } };
+    const done = await call<GameDto>('PUT', `/api/games/${game.id}/rounds/0`, { ...round, version: game.version });
+    expect(done.body.status).toBe('finished');
+    expect((await call('DELETE', `/api/games/${game.id}`, undefined, { authorization: 'Bearer sekrit-token' })).status).toBe(204);
+
+    const hidden = await call<GameDto>('GET', `/api/games/${game.id}`);
+    const again = await call<GameDto>('PUT', `/api/games/${game.id}/rounds/0`, { ...round, version: hidden.body.version });
+    expect(again.body.status).toBe('hidden');
+    const listed = await call<{ id: string }[]>('GET', '/api/games?status=finished');
+    expect(listed.body.map((g) => g.id)).not.toContain(game.id);
+  });
+
+  it('lets a socket watch one real game at a time', async () => {
+    const [a, b] = await Promise.all(
+      [0, 1].map(async () => (await call<GameDto>('POST', '/api/games', { type: 'hearts', playerIds: await seatFour() })).body.id),
+    );
+    const socket: Socket = connect(base, { transports: ['websocket'] });
+    await new Promise<void>((done) => socket.on('connect', () => done()));
+    for (const id of ['zzzzzzzzzzzz', a, 'nogame1', b]) socket.emit('join', id);
+    await new Promise((done) => setTimeout(done, 50));
+    const rooms = [...io.of('/').adapter.rooms.keys()].filter((r) => r.startsWith('game:'));
+    expect(rooms).toEqual([`game:${b}`]);
+    socket.close();
+  });
+
   it('refuses unknown games and keeps export for the owner', async () => {
     expect((await call('GET', '/api/stats/poker')).status).toBe(404);
     expect((await call('GET', '/api/export')).status).toBe(403);

@@ -196,8 +196,12 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
 
   io.on('connection', (socket) => {
     socket.emit('app:version', version);
+    // One room per socket (a tab watches one game), and only for games that exist, so a client can't grow server state.
     socket.on('join', (id: unknown) => {
-      if (typeof id === 'string' && /^[a-z0-9]{3,12}$/.test(id)) void socket.join(`game:${id}`);
+      if (typeof id !== 'string' || !/^[a-z0-9]{3,12}$/.test(id)) return;
+      if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) return;
+      for (const room of socket.rooms) if (room.startsWith('game:')) void socket.leave(room);
+      void socket.join(`game:${id}`);
     });
     socket.on('leave', (id: unknown) => {
       if (typeof id === 'string') void socket.leave(`game:${id}`);
