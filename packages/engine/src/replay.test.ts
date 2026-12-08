@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSave, defineGame, issues, rank, replay, sum, type StoredGame } from './index';
+import { checkSave, defineGame, issues, MAX_ROUNDS, rank, replay, sum, type StoredGame } from './index';
 
 // A toy two-phase game: guess, then actual; score = actual, +5 for an exact guess.
 type Entry = { guess: number[]; actual?: number[] };
@@ -110,5 +110,16 @@ describe('checkSave', () => {
     const g = game([{ n: 0, phase: 'actual', entry: { guess: [1, 1, 1], actual: [1, 1, 1] } }]);
     expect(checkSave(toy, g, { n: 0, phase: 'guess', entry: { guess: [0, 0, 0] } }).ok).toBe(false);
     expect(checkSave(toy, g, { n: 0, phase: 'actual', entry: { guess: [0, 0, 0], actual: [3, 0, 0] } }).ok).toBe(true);
+  });
+
+  it('gives each round only the rounds before it and stops new rounds at the cap', () => {
+    const seen = defineGame({ ...toy, roundInfo: (ctx) => ({ before: ctx.history.map((h) => h.n).join() }) });
+    const done = { guess: [1, 1, 1], actual: [1, 1, 1] };
+    const rounds = Array.from({ length: MAX_ROUNDS }, (_, n) => ({ n, phase: 'actual', entry: done }));
+    const g = { ...game(rounds), config: { rounds: MAX_ROUNDS + 10 } };
+    const view = replay(seen, g);
+    expect(view.rounds[2].info).toEqual({ before: '0,1' });
+    expect(view.next).toMatchObject({ n: MAX_ROUNDS, info: { before: rounds.map((r) => r.n).join() } });
+    expect(checkSave(seen, g, { n: MAX_ROUNDS, phase: 'guess', entry: { guess: [1, 1, 1] } })).toMatchObject({ ok: false });
   });
 });
