@@ -1,5 +1,6 @@
 import { checkSave, computeStats, gameId, replay, type AnyGameRules, type Issue, type RoundInfo, type StoredGame } from '@cards/engine';
 import { games, getGame } from '@cards/games';
+import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { tx, type Db } from './db';
 
 /** Player colors, handed out in order. Tokens the client maps to theme-aware values. */
@@ -283,8 +284,11 @@ export interface GameSummary {
   players: { name: string; color: string; total: number; place: number }[];
 }
 
-export function listGames(db: Db, filter: { type?: string; status?: string; limit?: number }): GameSummary[] {
-  const where: string[] = [`status != 'hidden'`];
+export function listGames(
+  db: Db,
+  filter: { type?: string; status?: string; limit?: number; withHidden?: boolean },
+): GameSummary[] {
+  const where: string[] = filter.withHidden ? ['1'] : [`status != 'hidden'`];
   const args: string[] = [];
   if (filter.type) (where.push('type = ?'), args.push(filter.type));
   if (filter.status) (where.push('status = ?'), args.push(filter.status));
@@ -325,6 +329,55 @@ export function listGames(db: Db, filter: { type?: string; status?: string; limi
 export function hideGame(db: Db, id: string): void {
   const info = db.prepare(`UPDATE games SET status = 'hidden', version = version + 1 WHERE id = ?`).run(id);
   if (!info.changes) throw new ApiError(404, `No game ${id}`);
+}
+
+/** Removes a game and its seats, rounds and results for good. */
+export function deleteGame(db: Db, id: string): void {
+  if (!db.prepare('DELETE FROM games WHERE id = ?').run(id).changes) throw new ApiError(404, `No game ${id}`);
+}
+
+export function listPlayersWithGames(db: Db): (Player & { games: number })[] {
+  return db
+    .prepare(
+      `SELECT p.id, p.name, p.color, COUNT(s.game_id) AS games
+       FROM players p LEFT JOIN seats s ON s.player_id = p.id GROUP BY p.id ORDER BY p.name`,
+    )
+    .all() as unknown as (Player & { games: number })[];
+}
+
+/** Only a player in no game can go, so deleting one never rewrites a real game. */
+export function deletePlayer(db: Db, id: number): void {
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM seats WHERE player_id = ?').get(id) as { n: number };
+  if (n) throw new ApiError(409, `That player is in ${n} game${n === 1 ? '' : 's'}; delete those first`);
+  if (!db.prepare('DELETE FROM players WHERE id = ?').run(id).changes) throw new ApiError(404, `No player ${id}`);
+}
+
+const PASSWORD_KEY = 'admin_password';
+
+export function hasAdminPassword(db: Db): boolean {
+  return !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(PASSWORD_KEY);
+}
+
+/** null turns the password off, which opens the admin page to anyone. */
+export function setAdminPassword(db: Db, password: string | null): void {
+  if (password === null) {
+    db.prepare('DELETE FROM settings WHERE key = ?').run(PASSWORD_KEY);
+    return;
+  }
+  if (password.length < 6 || password.length > 128) throw new ApiError(400, 'Passwords are 6 to 128 characters');
+  const salt = randomBytes(16);
+  const value = `${salt.toString('hex')}:${scryptSync(password, salt, 32).toString('hex')}`;
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value').run(
+    PASSWORD_KEY,
+    value,
+  );
+}
+
+export function checkAdminPassword(db: Db, password: string): boolean {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(PASSWORD_KEY) as { value: string } | undefined;
+  if (!row) return false;
+  const [salt, hash] = row.value.split(':');
+  return timingSafeEqual(scryptSync(password, Buffer.from(salt, 'hex'), 32), Buffer.from(hash, 'hex'));
 }
 
 export interface LeaderRow {

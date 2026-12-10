@@ -192,6 +192,7 @@ const night = computed(() => lastNight(finished.value));
   </main>
   <footer class="foot">
     <a href="https://github.com/kajgm/cardstracker" target="_blank" rel="noopener">Source code on GitHub</a>
+    · <RouterLink to="/admin">Admin</RouterLink>
   </footer>
 </template>
 
