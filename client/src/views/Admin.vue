@@ -2,14 +2,13 @@
 import { onMounted, ref } from 'vue';
 import { getGame } from '@cards/games';
 import { AppBar } from '@cards/ui';
-import { api, ApiError, setAdminPassword, type GameSummary, type Player } from '../api';
+import { api, setSitePassword, type GameSummary, type Player } from '../api';
 
-const state = ref<'loading' | 'locked' | 'open'>('loading');
+const loading = ref(true);
 const games = ref<GameSummary[]>([]);
 const players = ref<(Player & { games: number })[]>([]);
 const passwordSet = ref(false);
 const requirePassword = ref(false);
-const entered = ref('');
 const newPassword = ref('');
 const error = ref('');
 const busy = ref(false);
@@ -21,13 +20,9 @@ async function load() {
     games.value = data.games;
     players.value = data.players;
     passwordSet.value = requirePassword.value = data.passwordSet;
-    state.value = 'open';
+    loading.value = false;
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      setAdminPassword(null);
-      state.value = 'locked';
-      if (entered.value) error.value = err.message;
-    } else error.value = (err as Error).message;
+    error.value = (err as Error).message;
   }
 }
 onMounted(load);
@@ -45,27 +40,22 @@ async function act(fn: () => Promise<unknown>) {
   }
 }
 
-const unlock = () => {
-  setAdminPassword(entered.value);
-  return act(async () => {});
-};
-
 const savePassword = () =>
   act(async () => {
-    await api.setAdminPassword(newPassword.value);
-    setAdminPassword(newPassword.value);
+    await api.setSitePassword(newPassword.value);
+    setSitePassword(newPassword.value);
     newPassword.value = '';
   });
 
 function toggle() {
   if (requirePassword.value || !passwordSet.value) return;
-  if (!confirm('Turn the password off? Anyone who opens /admin will be able to delete games and players.')) {
+  if (!confirm('Turn the password off? Anyone with the link will be able to see the site and use this page to delete games and players.')) {
     requirePassword.value = true;
     return;
   }
   void act(async () => {
-    await api.setAdminPassword(null);
-    setAdminPassword(null);
+    await api.setSitePassword(null);
+    setSitePassword(null);
   });
 }
 
@@ -87,19 +77,13 @@ function removePlayer(p: Player) {
   <AppBar title="Admin" back="/" />
   <main class="page">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div v-if="state === 'loading'" class="skel" style="height: 120px" />
-
-    <form v-else-if="state === 'locked'" class="field" @submit.prevent="unlock">
-      <label for="admin-pw" class="lbl">Admin password</label>
-      <input id="admin-pw" v-model="entered" type="password" autocomplete="current-password" />
-      <button type="submit" class="btn pri" :disabled="!entered || busy">Enter</button>
-    </form>
+    <div v-if="loading" class="skel" style="height: 120px" />
 
     <template v-else>
       <h2 class="lbl">Password</h2>
       <div class="panel">
         <label class="row">
-          <span class="grow">Require a password for this page</span>
+          <span class="grow">Require a password for the whole site</span>
           <input v-model="requirePassword" type="checkbox" :disabled="busy" @change="toggle" />
         </label>
         <form v-if="requirePassword" class="row field" @submit.prevent="savePassword">
@@ -118,7 +102,7 @@ function removePlayer(p: Player) {
           </button>
         </form>
       </div>
-      <p v-if="!passwordSet" class="mut">No password is set, so anyone who opens this page can delete games and players.</p>
+      <p v-if="!passwordSet" class="mut">No password is set, so anyone with the link can see the site and use this page to delete games and players.</p>
 
       <h2 class="lbl">Games ({{ games.length }})</h2>
       <div class="panel">
@@ -156,7 +140,6 @@ function removePlayer(p: Player) {
 <style scoped>
 .field { display: flex; gap: 8px; }
 .field input { flex: 1; min-width: 0; min-height: 46px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); padding: 0 12px; font: inherit; }
-form.field:not(.row) { flex-direction: column; }
 input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>

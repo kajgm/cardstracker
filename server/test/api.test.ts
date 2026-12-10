@@ -219,25 +219,43 @@ describe('api', () => {
     expect((await call('GET', '/api/export', undefined, { authorization: 'Bearer sekrit-token' })).status).toBe(200);
   });
 
-  it('opens the admin page until a password is set, then deletes games and unseated players', async () => {
-    const pw = (p: string) => ({ 'x-admin-password': encodeURIComponent(p) });
+  it('locks the whole site once a password is set, and the admin page deletes games and unseated players', async () => {
+    const pw = (p: string) => ({ 'x-site-password': encodeURIComponent(p) });
+    const { body: test } = await call<{ id: number }>('POST', '/api/players', { name: 'Tester' });
+    const { body: game } = await call<GameDto>('POST', '/api/games', { type: 'hearts', playerIds: [...(await seatFour()).slice(0, 2), test.id] });
     expect((await call<{ passwordSet: boolean }>('GET', '/api/admin')).body.passwordSet).toBe(false);
     expect((await call('PUT', '/api/admin/password', { password: 'short' })).status).toBe(400);
     expect((await call('PUT', '/api/admin/password', { password: 'pässword' })).status).toBe(204);
-    expect((await call('GET', '/api/admin')).status).toBe(401);
-    expect((await call('GET', '/api/admin', undefined, pw('wrong-one'))).status).toBe(401);
-    expect((await call('GET', '/api/admin', undefined, { authorization: 'Bearer sekrit-token' })).status).toBe(200);
 
-    const { body: test } = await call<{ id: number }>('POST', '/api/players', { name: 'Tester' });
-    const { body: game } = await call<GameDto>('POST', '/api/games', { type: 'hearts', playerIds: [...(await seatFour()).slice(0, 2), test.id] });
+    for (const path of ['/api/players', '/api/games', `/api/games/${game.id}`, '/api/admin']) {
+      expect((await call('GET', path)).status).toBe(401);
+    }
+    expect((await call('GET', '/api/players', undefined, pw('wrong-one'))).status).toBe(401);
+    expect((await call('GET', '/api/players', undefined, pw('pässword'))).status).toBe(200);
+    expect((await call('GET', '/api/players', undefined, { authorization: 'Bearer sekrit-token' })).status).toBe(200);
+    expect((await fetch(`${base}/healthz`)).status).toBe(200);
+
+    // Live updates only reach sockets that send the password.
+    const rooms = async (auth: Record<string, string>) => {
+      const socket: Socket = connect(base, { transports: ['websocket'], auth });
+      await new Promise<void>((done) => socket.on('connect', () => done()));
+      socket.emit('join', game.id);
+      await new Promise((done) => setTimeout(done, 50));
+      const joined = io.of('/').adapter.rooms.get(`game:${game.id}`)?.has(socket.id!) ?? false;
+      socket.close();
+      return joined;
+    };
+    expect(await rooms({})).toBe(false);
+    expect(await rooms({ password: encodeURIComponent('pässword') })).toBe(true);
+
     expect((await call('DELETE', `/api/admin/players/${test.id}`, undefined, pw('pässword'))).status).toBe(409);
     expect((await call('DELETE', `/api/admin/games/${game.id}`)).status).toBe(401);
     expect((await call('DELETE', `/api/admin/games/${game.id}`, undefined, pw('pässword'))).status).toBe(204);
-    expect((await call('GET', `/api/games/${game.id}`)).status).toBe(404);
+    expect((await call('GET', `/api/games/${game.id}`, undefined, pw('pässword'))).status).toBe(404);
     expect((await call('DELETE', `/api/admin/players/${test.id}`, undefined, pw('pässword'))).status).toBe(204);
 
     expect((await call('PUT', '/api/admin/password', { password: null }, pw('pässword'))).status).toBe(204);
-    expect((await call('GET', '/api/admin')).status).toBe(200);
+    expect((await call('GET', '/api/players')).status).toBe(200);
   });
 });
 

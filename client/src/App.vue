@@ -3,7 +3,22 @@ import { computed, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { gameUis } from '@cards/games/ui';
 import { updateReady } from './socket';
-import { getGuestName, setGuestName } from './api';
+import { api, getGuestName, locked, setGuestName, setSitePassword } from './api';
+
+const passwordInput = ref('');
+const unlockError = ref('');
+async function unlock() {
+  unlockError.value = '';
+  setSitePassword(passwordInput.value);
+  try {
+    await api.players();
+    // A fresh load refetches every view and reconnects the socket with the password.
+    window.location.reload();
+  } catch (err) {
+    setSitePassword(null);
+    unlockError.value = (err as Error).message;
+  }
+}
 
 // No logins: ask once for a name to record who entered what.
 const guestInput = ref(getGuestName());
@@ -24,7 +39,16 @@ const reload = () => window.location.reload();
 </script>
 
 <template>
-  <div :class="accentClass" class="app">
+  <main v-if="locked" class="page lock">
+    <form class="guest" aria-labelledby="lock-title" @submit.prevent="unlock">
+      <label id="lock-title" for="site-pw" class="title">Cards is password protected</label>
+      <p class="mut">Ask whoever runs it for the password.</p>
+      <p v-if="unlockError" class="error" role="alert">{{ unlockError }}</p>
+      <input id="site-pw" v-model="passwordInput" type="password" autocomplete="current-password" enterkeyhint="go" />
+      <button type="submit" class="btn pri" :disabled="!passwordInput">Enter</button>
+    </form>
+  </main>
+  <div v-else :class="accentClass" class="app">
     <RouterView />
     <div v-if="updateReady" class="update" role="status">
       A new version of Cards is ready.
@@ -44,6 +68,8 @@ const reload = () => window.location.reload();
 
 <style scoped>
 .app { min-height: 100%; }
+.lock { min-height: 100%; justify-content: center; }
+.lock .guest { position: static; width: 100%; }
 .update { position: fixed; left: 50%; top: calc(64px + env(safe-area-inset-top)); transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 14px; background: var(--ink); color: var(--bg); box-shadow: 0 8px 24px -8px var(--shadow); white-space: nowrap; }
 .update .btn { min-height: 36px; }
 .guest { position: fixed; left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 20; max-width: 26rem; margin: 0 auto; display: grid; gap: 10px; padding: 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 12px 32px -10px var(--shadow); }
