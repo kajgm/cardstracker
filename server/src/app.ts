@@ -21,6 +21,8 @@ export interface AppOptions {
 
 // The site is public: there is no login, only a self-chosen name recorded as an audit label.
 const GUEST_HEADER = 'x-guest-name';
+// URI-encoded like the guest name.
+const ADMIN_HEADER = 'x-admin-password';
 
 export function bearerMatches(header: string | undefined, token: string | undefined): boolean {
   if (!token || !header?.startsWith('Bearer ')) return false;
@@ -65,6 +67,27 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
     return name ? `guest:${name}` : undefined;
   };
   const isOwner = (req: Request) => bearerMatches(req.header('authorization'), opts.adminToken);
+  // Wrong admin passwords allowed per minute, across all clients, to slow guessing.
+  let misses = 0;
+  let missWindow = 0;
+  /** The admin page: open while no password is set, else the password (or the owner's token). */
+  const requireAdmin = (req: Request) => {
+    if (isOwner(req) || !store.hasAdminPassword(db)) return;
+    const raw = req.header(ADMIN_HEADER);
+    if (!raw) throw new store.ApiError(401, 'Enter the admin password');
+    if (Date.now() - missWindow > 60_000) (misses = 0), (missWindow = Date.now());
+    if (misses >= 10) throw new store.ApiError(429, 'Too many wrong passwords. Wait a minute and try again.');
+    let password = '';
+    try {
+      password = decodeURIComponent(raw);
+    } catch {
+      // Falls through as a wrong password.
+    }
+    if (!store.checkAdminPassword(db, password)) {
+      misses++;
+      throw new store.ApiError(401, 'That password is wrong');
+    }
+  };
   const push = (game: store.GameDto) => io.to(`game:${game.id}`).emit('game:state', game);
   const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
     const r = schema.safeParse(value);
@@ -155,6 +178,31 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
       players: store.listPlayers(db),
       games: ids.map(({ id }) => store.getGameDto(db, id)),
     });
+  });
+  api.get('/admin', (req, res) => {
+    requireAdmin(req);
+    res.json({
+      passwordSet: store.hasAdminPassword(db),
+      // shortcut: newest 500 games only, add paging if test games ever outnumber that.
+      games: store.listGames(db, { withHidden: true, limit: 500 }),
+      players: store.listPlayersWithGames(db),
+    });
+  });
+  api.put('/admin/password', (req, res) => {
+    requireAdmin(req);
+    const { password } = parse(z.object({ password: z.string().nullable() }), req.body);
+    store.setAdminPassword(db, password);
+    res.status(204).end();
+  });
+  api.delete('/admin/games/:id', (req, res) => {
+    requireAdmin(req);
+    store.deleteGame(db, req.params.id);
+    res.status(204).end();
+  });
+  api.delete('/admin/players/:id', (req, res) => {
+    requireAdmin(req);
+    store.deletePlayer(db, Number(req.params.id));
+    res.status(204).end();
   });
   api.use((_req, _res, next) => next(new store.ApiError(404, 'No such API route')));
   app.use('/api', api);

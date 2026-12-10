@@ -90,6 +90,24 @@ export function setGuestName(name: string) {
   }
 }
 
+// Per tab, so closing the tab signs the admin out.
+const ADMIN_KEY = 'cards.adminPassword';
+export function setAdminPassword(password: string | null) {
+  try {
+    if (password === null) sessionStorage.removeItem(ADMIN_KEY);
+    else sessionStorage.setItem(ADMIN_KEY, password);
+  } catch {
+    // Private mode: the password is asked for again.
+  }
+}
+const adminPassword = () => {
+  try {
+    return sessionStorage.getItem(ADMIN_KEY);
+  } catch {
+    return null;
+  }
+};
+
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   const headers: Record<string, string> = {};
@@ -97,6 +115,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const guest = getGuestName();
   // Encoded because header values must be ASCII.
   if (guest) headers['x-guest-name'] = encodeURIComponent(guest);
+  const admin = path.startsWith('/admin') ? adminPassword() : null;
+  if (admin) headers['x-admin-password'] = encodeURIComponent(admin);
   try {
     res = await fetch(`/api${path}`, {
       method,
@@ -130,4 +150,10 @@ export const api = {
   /** One game's table, or 'all'. */
   leaderboard: (type: string) => call<LeaderRow[]>('GET', `/stats/${type}`),
   records: () => call<RecordLine[]>('GET', '/records'),
+  admin: () =>
+    call<{ passwordSet: boolean; games: GameSummary[]; players: (Player & { games: number })[] }>('GET', '/admin'),
+  /** null turns the password off. */
+  setAdminPassword: (password: string | null) => call<void>('PUT', '/admin/password', { password }),
+  deleteGame: (id: string) => call<void>('DELETE', `/admin/games/${id}`),
+  deletePlayer: (id: number) => call<void>('DELETE', `/admin/players/${id}`),
 };

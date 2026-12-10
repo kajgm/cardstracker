@@ -15,6 +15,7 @@ export const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
   routes: [
     { path: '/', name: 'home', component: Home },
+    { path: '/admin', name: 'admin', component: () => import('./views/Admin.vue') },
     { path: '/:game', name: 'game-home', component: GameHome, beforeEnter: knownGame },
     { path: '/:game/new', name: 'new-game', component: NewGame, beforeEnter: knownGame },
     { path: '/:game/:id', name: 'game', component: GameView, beforeEnter: knownGame },

@@ -51,6 +51,8 @@ const MIGRATIONS: string[] = [
   `,
   // 2: games the players ended before the target or the last hand.
   `ALTER TABLE games ADD COLUMN ended_early INTEGER NOT NULL DEFAULT 0;`,
+  // 3: site settings set from the admin page, e.g. the admin password hash.
+  `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`,
 ];
 
 export type Db = DatabaseSync;
