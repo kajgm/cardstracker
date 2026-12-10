@@ -81,7 +81,8 @@ out scores double unless their total is strictly the lowest, and only when it
 is above zero.
 
 **Tens**: rummy, 2–8 players, play to 100, lowest wins. Each round you pick who
-went out (they score 0) and type the points left in everyone else's hand.
+went out (they score 0) and type how many cards everyone else has left and
+how many are tens: 5 a card, 10 a ten.
 
 ## Home page
 
