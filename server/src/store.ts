@@ -352,14 +352,16 @@ export function deletePlayer(db: Db, id: number): void {
   if (!db.prepare('DELETE FROM players WHERE id = ?').run(id).changes) throw new ApiError(404, `No player ${id}`);
 }
 
-const PASSWORD_KEY = 'admin_password';
+const PASSWORD_KEY = 'site_password';
 
-export function hasAdminPassword(db: Db): boolean {
-  return !!db.prepare('SELECT 1 FROM settings WHERE key = ?').get(PASSWORD_KEY);
+/** The stored `salt:hash` of the site password, or undefined while the site is open. */
+export function sitePasswordHash(db: Db): string | undefined {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(PASSWORD_KEY) as { value: string } | undefined;
+  return row?.value;
 }
 
-/** null turns the password off, which opens the admin page to anyone. */
-export function setAdminPassword(db: Db, password: string | null): void {
+/** null turns the password off, which opens the whole site, admin page included, to anyone. */
+export function setSitePassword(db: Db, password: string | null): void {
   if (password === null) {
     db.prepare('DELETE FROM settings WHERE key = ?').run(PASSWORD_KEY);
     return;
@@ -373,10 +375,8 @@ export function setAdminPassword(db: Db, password: string | null): void {
   );
 }
 
-export function checkAdminPassword(db: Db, password: string): boolean {
-  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(PASSWORD_KEY) as { value: string } | undefined;
-  if (!row) return false;
-  const [salt, hash] = row.value.split(':');
+export function passwordMatches(stored: string, password: string): boolean {
+  const [salt, hash] = stored.split(':');
   return timingSafeEqual(scryptSync(password, Buffer.from(salt, 'hex'), 32), Buffer.from(hash, 'hex'));
 }
 
