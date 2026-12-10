@@ -193,6 +193,15 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
       games: ids.map(({ id }) => store.getGameDto(db, id)),
     });
   });
+  // The admin page has its own password: ADMIN_TOKEN (Vault), never the site password.
+  // 403, not 401, so the client tells it apart from the site lock.
+  api.use('/admin', (req, _res, next) => {
+    if (!opts.adminToken) throw new store.ApiError(403, 'The admin page is off until ADMIN_TOKEN is set on the server');
+    if (!isOwner(req)) {
+      throw new store.ApiError(403, req.header('authorization') ? 'That admin token is wrong' : 'Enter the admin token');
+    }
+    next();
+  });
   api.get('/admin', (_req, res) => {
     res.json({
       passwordSet: !!store.sitePasswordHash(db),

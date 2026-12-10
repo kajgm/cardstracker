@@ -2,9 +2,10 @@
 import { onMounted, ref } from 'vue';
 import { getGame } from '@cards/games';
 import { AppBar } from '@cards/ui';
-import { api, setSitePassword, type GameSummary, type Player } from '../api';
+import { api, ApiError, setAdminToken, setSitePassword, type GameSummary, type Player } from '../api';
 
-const loading = ref(true);
+const state = ref<'loading' | 'locked' | 'open'>('loading');
+const token = ref('');
 const games = ref<GameSummary[]>([]);
 const players = ref<(Player & { games: number })[]>([]);
 const passwordSet = ref(false);
@@ -20,9 +21,14 @@ async function load() {
     games.value = data.games;
     players.value = data.players;
     passwordSet.value = requirePassword.value = data.passwordSet;
-    loading.value = false;
+    state.value = 'open';
   } catch (err) {
-    error.value = (err as Error).message;
+    if (err instanceof ApiError && err.status === 403) {
+      setAdminToken(null);
+      state.value = 'locked';
+      // The first visit just asks; say why only after a token was tried, or when the server has none.
+      if (token.value || !err.message.startsWith('Enter')) error.value = err.message;
+    } else error.value = (err as Error).message;
   }
 }
 onMounted(load);
@@ -40,6 +46,11 @@ async function act(fn: () => Promise<unknown>) {
   }
 }
 
+const unlock = () => {
+  setAdminToken(token.value.trim());
+  return act(async () => {});
+};
+
 const savePassword = () =>
   act(async () => {
     await api.setSitePassword(newPassword.value);
@@ -49,7 +60,7 @@ const savePassword = () =>
 
 function toggle() {
   if (requirePassword.value || !passwordSet.value) return;
-  if (!confirm('Turn the password off? Anyone with the link will be able to see the site and use this page to delete games and players.')) {
+  if (!confirm('Turn the password off? Anyone with the link will be able to see the site.')) {
     requirePassword.value = true;
     return;
   }
@@ -77,7 +88,13 @@ function removePlayer(p: Player) {
   <AppBar title="Admin" back="/" />
   <main class="page">
     <p v-if="error" class="error" role="alert">{{ error }}</p>
-    <div v-if="loading" class="skel" style="height: 120px" />
+    <div v-if="state === 'loading'" class="skel" style="height: 120px" />
+
+    <form v-else-if="state === 'locked'" class="field col" @submit.prevent="unlock">
+      <label for="admin-token" class="lbl">Admin token</label>
+      <input id="admin-token" v-model="token" type="password" autocomplete="current-password" />
+      <button type="submit" class="btn pri" :disabled="!token.trim() || busy">Enter</button>
+    </form>
 
     <template v-else>
       <h2 class="lbl">Password</h2>
@@ -102,7 +119,7 @@ function removePlayer(p: Player) {
           </button>
         </form>
       </div>
-      <p v-if="!passwordSet" class="mut">No password is set, so anyone with the link can see the site and use this page to delete games and players.</p>
+      <p v-if="!passwordSet" class="mut">No password is set, so anyone with the link can see the site. This page always needs the admin token.</p>
 
       <h2 class="lbl">Games ({{ games.length }})</h2>
       <div class="panel">
@@ -139,6 +156,7 @@ function removePlayer(p: Player) {
 
 <style scoped>
 .field { display: flex; gap: 8px; }
+.col { flex-direction: column; }
 .field input { flex: 1; min-width: 0; min-height: 46px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); padding: 0 12px; font: inherit; }
 input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
