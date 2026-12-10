@@ -2,14 +2,14 @@
 import { onMounted, ref } from 'vue';
 import { getGame } from '@cards/games';
 import { AppBar } from '@cards/ui';
-import { api, ApiError, setAdminPassword, type GameSummary, type Player } from '../api';
+import { api, ApiError, setAdminToken, setSitePassword, type GameSummary, type Player } from '../api';
 
 const state = ref<'loading' | 'locked' | 'open'>('loading');
+const token = ref('');
 const games = ref<GameSummary[]>([]);
 const players = ref<(Player & { games: number })[]>([]);
 const passwordSet = ref(false);
 const requirePassword = ref(false);
-const entered = ref('');
 const newPassword = ref('');
 const error = ref('');
 const busy = ref(false);
@@ -23,10 +23,11 @@ async function load() {
     passwordSet.value = requirePassword.value = data.passwordSet;
     state.value = 'open';
   } catch (err) {
-    if (err instanceof ApiError && err.status === 401) {
-      setAdminPassword(null);
+    if (err instanceof ApiError && err.status === 403) {
+      setAdminToken(null);
       state.value = 'locked';
-      if (entered.value) error.value = err.message;
+      // The first visit just asks; say why only after a token was tried, or when the server has none.
+      if (token.value || !err.message.startsWith('Enter')) error.value = err.message;
     } else error.value = (err as Error).message;
   }
 }
@@ -46,26 +47,26 @@ async function act(fn: () => Promise<unknown>) {
 }
 
 const unlock = () => {
-  setAdminPassword(entered.value);
+  setAdminToken(token.value.trim());
   return act(async () => {});
 };
 
 const savePassword = () =>
   act(async () => {
-    await api.setAdminPassword(newPassword.value);
-    setAdminPassword(newPassword.value);
+    await api.setSitePassword(newPassword.value);
+    setSitePassword(newPassword.value);
     newPassword.value = '';
   });
 
 function toggle() {
   if (requirePassword.value || !passwordSet.value) return;
-  if (!confirm('Turn the password off? Anyone who opens /admin will be able to delete games and players.')) {
+  if (!confirm('Turn the password off? Anyone with the link will be able to see the site.')) {
     requirePassword.value = true;
     return;
   }
   void act(async () => {
-    await api.setAdminPassword(null);
-    setAdminPassword(null);
+    await api.setSitePassword(null);
+    setSitePassword(null);
   });
 }
 
@@ -89,17 +90,17 @@ function removePlayer(p: Player) {
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="state === 'loading'" class="skel" style="height: 120px" />
 
-    <form v-else-if="state === 'locked'" class="field" @submit.prevent="unlock">
-      <label for="admin-pw" class="lbl">Admin password</label>
-      <input id="admin-pw" v-model="entered" type="password" autocomplete="current-password" />
-      <button type="submit" class="btn pri" :disabled="!entered || busy">Enter</button>
+    <form v-else-if="state === 'locked'" class="field col" @submit.prevent="unlock">
+      <label for="admin-token" class="lbl">Admin token</label>
+      <input id="admin-token" v-model="token" type="password" autocomplete="current-password" />
+      <button type="submit" class="btn pri" :disabled="!token.trim() || busy">Enter</button>
     </form>
 
     <template v-else>
       <h2 class="lbl">Password</h2>
       <div class="panel">
         <label class="row">
-          <span class="grow">Require a password for this page</span>
+          <span class="grow">Require a password for the whole site</span>
           <input v-model="requirePassword" type="checkbox" :disabled="busy" @change="toggle" />
         </label>
         <form v-if="requirePassword" class="row field" @submit.prevent="savePassword">
@@ -118,7 +119,7 @@ function removePlayer(p: Player) {
           </button>
         </form>
       </div>
-      <p v-if="!passwordSet" class="mut">No password is set, so anyone who opens this page can delete games and players.</p>
+      <p v-if="!passwordSet" class="mut">No password is set, so anyone with the link can see the site. This page always needs the admin token.</p>
 
       <h2 class="lbl">Games ({{ games.length }})</h2>
       <div class="panel">
@@ -155,8 +156,8 @@ function removePlayer(p: Player) {
 
 <style scoped>
 .field { display: flex; gap: 8px; }
+.col { flex-direction: column; }
 .field input { flex: 1; min-width: 0; min-height: 46px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--surface); color: var(--ink); padding: 0 12px; font: inherit; }
-form.field:not(.row) { flex-direction: column; }
 input[type='checkbox'] { width: 22px; height: 22px; accent-color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>

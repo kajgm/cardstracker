@@ -19,16 +19,20 @@ export interface AppOptions {
   adminToken?: string;
 }
 
-// The site is public: there is no login, only a self-chosen name recorded as an audit label.
+// There is no login, only a self-chosen name recorded as an audit label, and an optional site password.
 const GUEST_HEADER = 'x-guest-name';
 // URI-encoded like the guest name.
-const ADMIN_HEADER = 'x-admin-password';
+const PASSWORD_HEADER = 'x-site-password';
+
+const same = (a: string, b: string) => {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+};
 
 export function bearerMatches(header: string | undefined, token: string | undefined): boolean {
   if (!token || !header?.startsWith('Bearer ')) return false;
-  const a = Buffer.from(header.slice(7));
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return same(header.slice(7), token);
 }
 
 /** The client URI-encodes the name so it survives as a header value. */
@@ -67,26 +71,31 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
     return name ? `guest:${name}` : undefined;
   };
   const isOwner = (req: Request) => bearerMatches(req.header('authorization'), opts.adminToken);
-  // Wrong admin passwords allowed per minute, across all clients, to slow guessing.
+  // The last password that checked out, so scrypt runs once per password rather than on every request.
+  let verified: { hash: string; password: string } | undefined;
+  // Wrong passwords allowed per minute, across all clients, to slow guessing. A known-good password skips the count.
   let misses = 0;
   let missWindow = 0;
-  /** The admin page: open while no password is set, else the password (or the owner's token). */
-  const requireAdmin = (req: Request) => {
-    if (isOwner(req) || !store.hasAdminPassword(db)) return;
-    const raw = req.header(ADMIN_HEADER);
-    if (!raw) throw new store.ApiError(401, 'Enter the admin password');
-    if (Date.now() - missWindow > 60_000) (misses = 0), (missWindow = Date.now());
-    if (misses >= 10) throw new store.ApiError(429, 'Too many wrong passwords. Wait a minute and try again.');
+  /** Throws unless no site password is set, or `raw` (URI-encoded) is it, or the owner's token is sent. */
+  const checkPassword = (raw: unknown, authorization?: string) => {
+    if (bearerMatches(authorization, opts.adminToken)) return;
+    const hash = store.sitePasswordHash(db);
+    if (!hash) return;
+    if (typeof raw !== 'string' || !raw) throw new store.ApiError(401, 'Enter the site password');
     let password = '';
     try {
       password = decodeURIComponent(raw);
     } catch {
       // Falls through as a wrong password.
     }
-    if (!store.checkAdminPassword(db, password)) {
+    if (verified?.hash === hash && same(verified.password, password)) return;
+    if (Date.now() - missWindow > 60_000) (misses = 0), (missWindow = Date.now());
+    if (misses >= 10) throw new store.ApiError(429, 'Too many wrong passwords. Wait a minute and try again.');
+    if (!store.passwordMatches(hash, password)) {
       misses++;
       throw new store.ApiError(401, 'That password is wrong');
     }
+    verified = { hash, password };
   };
   const push = (game: store.GameDto) => io.to(`game:${game.id}`).emit('game:state', game);
   const parse = <T>(schema: z.ZodType<T>, value: unknown): T => {
@@ -104,6 +113,11 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
   });
 
   const api = express.Router();
+  // The whole API sits behind the site password once one is set.
+  api.use((req, _res, next) => {
+    checkPassword(req.header(PASSWORD_HEADER), req.header('authorization'));
+    next();
+  });
   api.get('/me', (req, res) => {
     res.json({ guest: guestName(req.header(GUEST_HEADER)) ?? null, owner: isOwner(req) });
   });
@@ -179,28 +193,33 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
       games: ids.map(({ id }) => store.getGameDto(db, id)),
     });
   });
-  api.get('/admin', (req, res) => {
-    requireAdmin(req);
+  // The admin page has its own password: ADMIN_TOKEN (Vault), never the site password.
+  // 403, not 401, so the client tells it apart from the site lock.
+  api.use('/admin', (req, _res, next) => {
+    if (!opts.adminToken) throw new store.ApiError(403, 'The admin page is off until ADMIN_TOKEN is set on the server');
+    if (!isOwner(req)) {
+      throw new store.ApiError(403, req.header('authorization') ? 'That admin token is wrong' : 'Enter the admin token');
+    }
+    next();
+  });
+  api.get('/admin', (_req, res) => {
     res.json({
-      passwordSet: store.hasAdminPassword(db),
+      passwordSet: !!store.sitePasswordHash(db),
       // shortcut: newest 500 games only, add paging if test games ever outnumber that.
       games: store.listGames(db, { withHidden: true, limit: 500 }),
       players: store.listPlayersWithGames(db),
     });
   });
   api.put('/admin/password', (req, res) => {
-    requireAdmin(req);
     const { password } = parse(z.object({ password: z.string().nullable() }), req.body);
-    store.setAdminPassword(db, password);
+    store.setSitePassword(db, password);
     res.status(204).end();
   });
   api.delete('/admin/games/:id', (req, res) => {
-    requireAdmin(req);
     store.deleteGame(db, req.params.id);
     res.status(204).end();
   });
   api.delete('/admin/players/:id', (req, res) => {
-    requireAdmin(req);
     store.deletePlayer(db, Number(req.params.id));
     res.status(204).end();
   });
@@ -248,6 +267,12 @@ export function createApp(opts: AppOptions): { http: HttpServer; io: IoServer } 
     socket.on('join', (id: unknown) => {
       if (typeof id !== 'string' || !/^[a-z0-9]{3,12}$/.test(id)) return;
       if (!db.prepare('SELECT 1 FROM games WHERE id = ?').get(id)) return;
+      // Live game state is behind the site password too; the client sends it as handshake auth.
+      try {
+        checkPassword(socket.handshake.auth.password);
+      } catch {
+        return;
+      }
       for (const room of socket.rooms) if (room.startsWith('game:')) void socket.leave(room);
       void socket.join(`game:${id}`);
     });

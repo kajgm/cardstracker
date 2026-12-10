@@ -1,3 +1,4 @@
+import { ref } from 'vue';
 import type { Issue, RoundInfo } from '@cards/engine';
 
 // Mirrors server/src/store.ts. Kept as plain types so the client never imports server code.
@@ -90,23 +91,42 @@ export function setGuestName(name: string) {
   }
 }
 
-// Per tab, so closing the tab signs the admin out.
-const ADMIN_KEY = 'cards.adminPassword';
-export function setAdminPassword(password: string | null) {
+// Kept on the device, so the site password is asked for once.
+const PASSWORD_KEY = 'cards.sitePassword';
+export function setSitePassword(password: string | null) {
   try {
-    if (password === null) sessionStorage.removeItem(ADMIN_KEY);
-    else sessionStorage.setItem(ADMIN_KEY, password);
+    if (password === null) localStorage.removeItem(PASSWORD_KEY);
+    else localStorage.setItem(PASSWORD_KEY, password);
   } catch {
     // Private mode: the password is asked for again.
   }
 }
-const adminPassword = () => {
+export function getSitePassword(): string | null {
   try {
-    return sessionStorage.getItem(ADMIN_KEY);
+    return localStorage.getItem(PASSWORD_KEY);
+  } catch {
+    return null;
+  }
+}
+// The admin page's ADMIN_TOKEN, per tab, so closing the tab signs the admin out.
+const TOKEN_KEY = 'cards.adminToken';
+export function setAdminToken(token: string | null) {
+  try {
+    if (token === null) sessionStorage.removeItem(TOKEN_KEY);
+    else sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Private mode: the token is asked for again.
+  }
+}
+const adminToken = () => {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
 };
+/** True once the server asks for the site password; the app shell then shows the lock screen. */
+export const locked = ref(false);
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
@@ -115,8 +135,10 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const guest = getGuestName();
   // Encoded because header values must be ASCII.
   if (guest) headers['x-guest-name'] = encodeURIComponent(guest);
-  const admin = path.startsWith('/admin') ? adminPassword() : null;
-  if (admin) headers['x-admin-password'] = encodeURIComponent(admin);
+  const password = getSitePassword();
+  if (password) headers['x-site-password'] = encodeURIComponent(password);
+  const token = path.startsWith('/admin') ? adminToken() : null;
+  if (token) headers.authorization = `Bearer ${token}`;
   try {
     res = await fetch(`/api${path}`, {
       method,
@@ -128,6 +150,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   }
   if (res.status === 204) return undefined as T;
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401) locked.value = true;
   if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status})`, data.issues, data.game);
   return data as T;
 }
@@ -153,7 +176,7 @@ export const api = {
   admin: () =>
     call<{ passwordSet: boolean; games: GameSummary[]; players: (Player & { games: number })[] }>('GET', '/admin'),
   /** null turns the password off. */
-  setAdminPassword: (password: string | null) => call<void>('PUT', '/admin/password', { password }),
+  setSitePassword: (password: string | null) => call<void>('PUT', '/admin/password', { password }),
   deleteGame: (id: string) => call<void>('DELETE', `/admin/games/${id}`),
   deletePlayer: (id: number) => call<void>('DELETE', `/admin/players/${id}`),
 };
