@@ -29,6 +29,7 @@
   --hearts: #c4122f; --on-hearts: #ffffff; --hearts-soft: #fbe8eb;
   --tenone: #1d4f9e; --on-tenone: #ffffff; --tenone-soft: #e7eefa;
   --skyjo: #6a3fa3; --on-skyjo: #ffffff; --skyjo-soft: #efe8f8;
+  --tens: #b4530f; --on-tens: #ffffff; --tens-soft: #fbeee2;
   --table: #12694d; --on-table: #ffffff; --table-soft: #e1f1e9;
   --gold: #946609; --on-gold: #ffffff; --gold-soft: #f6ecd5; --gold-ink: #e2b55a;
   --live: #ff6b6b;
@@ -68,6 +69,7 @@
     --hearts: #ff6b80; --on-hearts: #2b0710; --hearts-soft: #36181e;
     --tenone: #85a9ff; --on-tenone: #0b1a3d; --tenone-soft: #17223a;
     --skyjo: #c3a3f5; --on-skyjo: #22103d; --skyjo-soft: #251b36;
+    --tens: #f2a25c; --on-tens: #3a1a04; --tens-soft: #33241a;
     --table: #4cc79a; --on-table: #05271b; --table-soft: #13302a;
     --gold: #e2b55a; --on-gold: #2a1d05; --gold-soft: #302815;
     --good: #57c98f; --good-soft: #13291f;
@@ -143,3 +145,4 @@ a { color: var(--accent); }
 .g-hearts { --accent: var(--hearts); --on-accent: var(--on-hearts); --accent-soft: var(--hearts-soft); }
 .g-tenone { --accent: var(--tenone); --on-accent: var(--on-tenone); --accent-soft: var(--tenone-soft); }
 .g-skyjo { --accent: var(--skyjo); --on-accent: var(--on-skyjo); --accent-soft: var(--skyjo-soft); }
+.g-tens { --accent: var(--tens); --on-accent: var(--on-tens); --accent-soft: var(--tens-soft); }
