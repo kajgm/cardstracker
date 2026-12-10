@@ -108,6 +108,23 @@ export function getSitePassword(): string | null {
     return null;
   }
 }
+// The admin page's ADMIN_TOKEN, per tab, so closing the tab signs the admin out.
+const TOKEN_KEY = 'cards.adminToken';
+export function setAdminToken(token: string | null) {
+  try {
+    if (token === null) sessionStorage.removeItem(TOKEN_KEY);
+    else sessionStorage.setItem(TOKEN_KEY, token);
+  } catch {
+    // Private mode: the token is asked for again.
+  }
+}
+const adminToken = () => {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+};
 /** True once the server asks for the site password; the app shell then shows the lock screen. */
 export const locked = ref(false);
 
@@ -120,6 +137,8 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   if (guest) headers['x-guest-name'] = encodeURIComponent(guest);
   const password = getSitePassword();
   if (password) headers['x-site-password'] = encodeURIComponent(password);
+  const token = path.startsWith('/admin') ? adminToken() : null;
+  if (token) headers.authorization = `Bearer ${token}`;
   try {
     res = await fetch(`/api${path}`, {
       method,
